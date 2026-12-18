@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Play, RotateCcw, Zap, Trophy, Swords, Heart, Coins, Cloud, CloudOff, Volume2, VolumeX, Pause, Bomb, Wind, User } from 'lucide-react';
+import { Play, RotateCcw, Zap, Trophy, Swords, Heart, Coins, Cloud, CloudOff, Volume2, VolumeX, Pause, Bomb, Wind, User, Maximize2, Minimize2, RotateCw } from 'lucide-react';
 import {
   applyUpgrade,
   continueToNextWave,
@@ -39,8 +39,57 @@ interface LeaderRow {
   best_wave: number;
 }
 
+interface StickRingProps {
+  label: string;
+  x: number;
+  y: number;
+  active: boolean;
+  firing?: boolean;
+  variant: 'move' | 'aim';
+  sizeClass: string;
+  nubClass: string;
+}
+
+function StickRing({ label, x, y, active, firing = false, variant, sizeClass, nubClass }: StickRingProps) {
+  const isAim = variant === 'aim';
+  const outerCls = isAim
+    ? firing
+      ? 'border-cyan-300/90 bg-cyan-400/20 shadow-[0_0_22px_rgba(34,211,238,0.3)]'
+      : active
+        ? 'border-cyan-400/65 bg-cyan-400/15'
+        : 'border-cyan-400/35 bg-cyan-400/10'
+    : active
+      ? 'border-white/55 bg-white/10'
+      : 'border-white/25 bg-white/5';
+
+  const nubCls = isAim
+    ? firing
+      ? 'bg-cyan-300/70 border-cyan-100 shadow-lg'
+      : 'bg-cyan-400/35 border-cyan-300/55'
+    : active
+      ? 'bg-white/45 border-white/70 shadow-lg'
+      : 'bg-white/25 border-white/40';
+
+  const labelCls = isAim ? 'text-cyan-300/80' : 'text-white/55';
+
+  return (
+    <div className={`relative ${sizeClass} rounded-full border-2 backdrop-blur-[2px] transition-colors ${outerCls}`}>
+      <div
+        className={`absolute ${nubClass} rounded-full border transition-colors`}
+        style={{ left: '50%', top: '50%', transform: `translate(-50%,-50%) translate(${x}px, ${y}px)` }}
+      />
+      <span className={`absolute -top-4 left-1/2 -translate-x-1/2 text-[9px] tracking-wider ${labelCls} font-bold whitespace-nowrap pointer-events-none`}>
+        {label}
+      </span>
+    </div>
+  );
+}
+
 export default function Shooter() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const arenaRef = useRef<HTMLDivElement>(null);
+  const moveBaseRef = useRef<HTMLDivElement>(null);
+  const aimBaseRef = useRef<HTMLDivElement>(null);
   const stateRef = useRef<GameState>(newGame());
   const inputRef = useRef<InputState>({ moveX: 0, moveY: 0, aimX: 0, aimY: -1, firing: false });
   const keysRef = useRef<Set<string>>(new Set());
@@ -67,6 +116,7 @@ export default function Shooter() {
     w: typeof window !== 'undefined' ? window.innerWidth : 1280,
     h: typeof window !== 'undefined' ? window.innerHeight : 720,
   }));
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
     isTouchRef.current = isTouch;
@@ -82,15 +132,23 @@ export default function Shooter() {
       else if (e.pointerType === 'mouse') setIsTouch(false);
     };
     const onResize = () => setViewport({ w: window.innerWidth, h: window.innerHeight });
+    const onFs = () => {
+      const doc = document as unknown as { fullscreenElement?: Element | null; webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+    };
 
     window.addEventListener('pointerdown', onPointerDown, { passive: true });
     window.addEventListener('resize', onResize, { passive: true });
     window.addEventListener('orientationchange', onResize, { passive: true });
+    document.addEventListener('fullscreenchange', onFs);
+    document.addEventListener('webkitfullscreenchange', onFs);
     return () => {
       mq?.removeEventListener('change', onMq);
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
+      document.removeEventListener('fullscreenchange', onFs);
+      document.removeEventListener('webkitfullscreenchange', onFs);
     };
   }, []);
 
@@ -190,20 +248,28 @@ export default function Shooter() {
   }, []);
 
   // touch sticks
-  const touchMoveRef = useRef({ active: false, dx: 0, dy: 0, id: -1, ox: 0, oy: 0, firing: false });
-  const touchAimRef = useRef({ active: false, dx: 0, dy: 0, id: -1, ox: 0, oy: 0, firing: false });
+  type StickTouchState = { active: boolean; dx: number; dy: number; id: number; ox: number; oy: number; firing: boolean; fx: number | null; fy: number | null };
+  const idleStickTouch = (): StickTouchState => ({ active: false, dx: 0, dy: 0, id: -1, ox: 0, oy: 0, firing: false, fx: null, fy: null });
+  const touchMoveRef = useRef<StickTouchState>(idleStickTouch());
+  const touchAimRef = useRef<StickTouchState>(idleStickTouch());
   const lastTouchAimRef = useRef({ x: 0, y: -1 });
-  const [stickVis, setStickVis] = useState({
-    move: { x: 0, y: 0, on: false },
-    aim: { x: 0, y: 0, on: false, firing: false },
+  const [stickVis, setStickVis] = useState<{
+    move: { x: number; y: number; on: boolean; fx: number | null; fy: number | null };
+    aim: { x: number; y: number; on: boolean; firing: boolean; fx: number | null; fy: number | null };
+  }>({
+    move: { x: 0, y: 0, on: false, fx: null, fy: null },
+    aim: { x: 0, y: 0, on: false, firing: false, fx: null, fy: null },
   });
 
   const resetInputs = useCallback(() => {
     keysRef.current.clear();
     mouseRef.current.down = false;
-    touchMoveRef.current = { active: false, dx: 0, dy: 0, id: -1, ox: 0, oy: 0, firing: false };
-    touchAimRef.current = { active: false, dx: 0, dy: 0, id: -1, ox: 0, oy: 0, firing: false };
-    setStickVis({ move: { x: 0, y: 0, on: false }, aim: { x: 0, y: 0, on: false, firing: false } });
+    touchMoveRef.current = { active: false, dx: 0, dy: 0, id: -1, ox: 0, oy: 0, firing: false, fx: null, fy: null };
+    touchAimRef.current = { active: false, dx: 0, dy: 0, id: -1, ox: 0, oy: 0, firing: false, fx: null, fy: null };
+    setStickVis({
+      move: { x: 0, y: 0, on: false, fx: null, fy: null },
+      aim: { x: 0, y: 0, on: false, firing: false, fx: null, fy: null },
+    });
   }, []);
 
   useEffect(() => {
@@ -217,11 +283,17 @@ export default function Shooter() {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [phase, upgradeOffer, resetInputs]);
 
+  const isPortraitTouch = isTouch && viewport.h > viewport.w;
+
   useEffect(() => {
     if (paused || upgradeOffer || phase !== 'running') {
       resetInputs();
     }
   }, [paused, upgradeOffer, phase, resetInputs]);
+
+  useEffect(() => {
+    resetInputs();
+  }, [isPortraitTouch, resetInputs]);
 
   const updateStickFromTouch = (side: 'move' | 'aim', clientX: number, clientY: number, ox: number, oy: number) => {
     const ref = side === 'move' ? touchMoveRef : touchAimRef;
@@ -242,24 +314,44 @@ export default function Shooter() {
         lastTouchAimRef.current = { x: dx / len, y: dy / len };
       }
     }
+    const { fx, fy } = ref.current;
     setStickVis((v) =>
       side === 'move'
-        ? { ...v, move: { x: dx * cl, y: dy * cl, on: true } }
-        : { ...v, aim: { x: dx * cl, y: dy * cl, on: true, firing } },
+        ? { ...v, move: { x: dx * cl, y: dy * cl, on: true, fx, fy } }
+        : { ...v, aim: { x: dx * cl, y: dy * cl, on: true, firing, fx, fy } },
     );
   };
 
-  const handleTouchStart = (side: 'move' | 'aim') => (e: React.TouchEvent<HTMLDivElement>) => {
+  const handleTouchStart = (side: 'move' | 'aim', allowFloat = false) => (e: React.TouchEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
     const ref = side === 'move' ? touchMoveRef : touchAimRef;
     const otherId = side === 'move' ? touchAimRef.current.id : touchMoveRef.current.id;
     const t = Array.from(e.changedTouches).find((touch) => touch.identifier !== otherId) ?? e.changedTouches[0];
     if (!t) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const ox = rect.left + rect.width / 2;
-    const oy = rect.top + rect.height / 2;
-    ref.current = { active: true, id: t.identifier, ox, oy, dx: 0, dy: 0, firing: false };
+
+    const baseEl = side === 'move' ? moveBaseRef.current : aimBaseRef.current;
+    const baseRect = baseEl?.getBoundingClientRect() ?? e.currentTarget.getBoundingClientRect();
+    const bx = baseRect.left + baseRect.width / 2;
+    const by = baseRect.top + baseRect.height / 2;
+    const distFromBase = Math.hypot(t.clientX - bx, t.clientY - by);
+
+    let ox = bx;
+    let oy = by;
+    let fx: number | null = null;
+    let fy: number | null = null;
+
+    if (allowFloat && distFromBase > baseRect.width * 0.65) {
+      ox = t.clientX;
+      oy = t.clientY;
+      const arenaRect = arenaRef.current?.getBoundingClientRect();
+      if (arenaRect) {
+        fx = t.clientX - arenaRect.left;
+        fy = t.clientY - arenaRect.top;
+      }
+    }
+
+    ref.current = { active: true, id: t.identifier, ox, oy, dx: 0, dy: 0, firing: false, fx, fy };
     updateStickFromTouch(side, t.clientX, t.clientY, ox, oy);
   };
 
@@ -281,11 +373,11 @@ export default function Shooter() {
     const ref = side === 'move' ? touchMoveRef : touchAimRef;
     for (const t of Array.from(e.changedTouches)) {
       if (t.identifier === ref.current.id) {
-        ref.current = { active: false, dx: 0, dy: 0, id: -1, ox: 0, oy: 0, firing: false };
+        ref.current = { active: false, dx: 0, dy: 0, id: -1, ox: 0, oy: 0, firing: false, fx: null, fy: null };
         setStickVis((v) =>
           side === 'move'
-            ? { ...v, move: { x: 0, y: 0, on: false } }
-            : { ...v, aim: { x: 0, y: 0, on: false, firing: false } },
+            ? { ...v, move: { x: 0, y: 0, on: false, fx: null, fy: null } }
+            : { ...v, aim: { x: 0, y: 0, on: false, firing: false, fx: null, fy: null } },
         );
         break;
       }
@@ -403,14 +495,72 @@ export default function Shooter() {
     pausedRef.current = paused;
   }, [paused]);
 
+  const enterMobileLandscape = async () => {
+    if (!isTouchRef.current) return;
+    try {
+      const doc = document as unknown as { fullscreenElement?: Element | null; webkitFullscreenElement?: Element | null };
+      const el = document.documentElement as unknown as {
+        requestFullscreen?: () => Promise<void>;
+        webkitRequestFullscreen?: () => Promise<void>;
+      };
+      if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
+        if (el.requestFullscreen) await el.requestFullscreen();
+        else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+      }
+    } catch {
+      // Fullscreen may be blocked on some mobile browsers/iframes
+    }
+    try {
+      const orient = screen.orientation as unknown as { lock?: (orientation: string) => Promise<void> } | undefined;
+      if (orient?.lock) await orient.lock('landscape');
+    } catch {
+      // Orientation lock is unsupported on iOS Safari or non-fullscreen contexts
+    }
+  };
+
+  const exitLandscapeLock = () => {
+    try {
+      const orient = screen.orientation as unknown as { unlock?: () => void } | undefined;
+      orient?.unlock?.();
+    } catch {
+      // Ignore if unsupported
+    }
+  };
+
+  const toggleFullscreen = async () => {
+    const doc = document as unknown as {
+      fullscreenElement?: Element | null;
+      webkitFullscreenElement?: Element | null;
+      exitFullscreen?: () => Promise<void>;
+      webkitExitFullscreen?: () => Promise<void>;
+    };
+    if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+      exitLandscapeLock();
+      try {
+        if (doc.exitFullscreen) await doc.exitFullscreen();
+        else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+      } catch {
+        // Ignore
+      }
+    } else {
+      await enterMobileLandscape();
+    }
+  };
+
   const start = () => {
     unlockAudio();
+    void enterMobileLandscape();
     lastTouchAimRef.current = { x: 0, y: -1 };
     resetInputs();
     stateRef.current = newGame();
     setUpgradeOffer(false);
     setPaused(false);
     setPhase('running');
+  };
+
+  const quitToMenu = () => {
+    exitLandscapeLock();
+    setPhase('menu');
   };
 
   const chooseUpgrade = (id: string) => {
@@ -433,72 +583,13 @@ export default function Shooter() {
   };
 
   const boss = isBossWave(hud.wave) && hud.bossHp >= 0 ? bossForWave(hud.wave) : null;
-  const isPortraitTouch = isTouch && viewport.h > viewport.w;
   const showTouchControls = isTouch && phase === 'running' && !upgradeOffer && !paused;
 
-  const stickSize = isPortraitTouch ? 'w-24 h-24 min-[380px]:w-28 min-[380px]:h-28' : 'w-24 h-24 sm:w-28 sm:h-28';
-  const nubSize = isPortraitTouch ? 'w-11 h-11 min-[380px]:w-12 min-[380px]:h-12' : 'w-11 h-11 sm:w-12 sm:h-12';
+  const stickSize = isPortraitTouch ? 'w-24 h-24 min-[360px]:w-28 min-[360px]:h-28' : 'w-24 h-24 sm:w-28 sm:h-28';
+  const nubSize = isPortraitTouch ? 'w-11 h-11 min-[360px]:w-12 min-[360px]:h-12' : 'w-11 h-11 sm:w-12 sm:h-12';
 
-  const moveStick = (
-    <div
-      className="p-2"
-      onTouchStart={handleTouchStart('move')}
-      onTouchMove={handleTouchMove('move')}
-      onTouchEnd={handleTouchEnd('move')}
-      onTouchCancel={handleTouchEnd('move')}
-      style={{ touchAction: 'none' }}
-    >
-      <div
-        className={`relative ${stickSize} rounded-full border-2 backdrop-blur-[2px] transition-colors ${
-          stickVis.move.on ? 'border-white/50 bg-white/10' : 'border-white/25 bg-white/5'
-        }`}
-      >
-        <div
-          className={`absolute ${nubSize} rounded-full border transition-colors ${
-            stickVis.move.on ? 'bg-white/45 border-white/70 shadow-lg' : 'bg-white/25 border-white/40'
-          }`}
-          style={{ left: '50%', top: '50%', transform: `translate(-50%,-50%) translate(${stickVis.move.x}px, ${stickVis.move.y}px)` }}
-        />
-        <span className="absolute -top-4 left-1/2 -translate-x-1/2 text-[9px] tracking-wider text-white/55 font-bold pointer-events-none">
-          MOVE
-        </span>
-      </div>
-    </div>
-  );
-
-  const aimStick = (
-    <div
-      className="p-2"
-      onTouchStart={handleTouchStart('aim')}
-      onTouchMove={handleTouchMove('aim')}
-      onTouchEnd={handleTouchEnd('aim')}
-      onTouchCancel={handleTouchEnd('aim')}
-      style={{ touchAction: 'none' }}
-    >
-      <div
-        className={`relative ${stickSize} rounded-full border-2 backdrop-blur-[2px] transition-colors ${
-          stickVis.aim.firing
-            ? 'border-cyan-300/85 bg-cyan-400/20 shadow-[0_0_20px_rgba(34,211,238,0.28)]'
-            : stickVis.aim.on
-              ? 'border-cyan-400/60 bg-cyan-400/15'
-              : 'border-cyan-400/35 bg-cyan-400/10'
-        }`}
-      >
-        <div
-          className={`absolute ${nubSize} rounded-full border transition-colors ${
-            stickVis.aim.firing ? 'bg-cyan-300/65 border-cyan-100 shadow-lg' : 'bg-cyan-400/35 border-cyan-300/55'
-          }`}
-          style={{ left: '50%', top: '50%', transform: `translate(-50%,-50%) translate(${stickVis.aim.x}px, ${stickVis.aim.y}px)` }}
-        />
-        <span className="absolute -top-4 left-1/2 -translate-x-1/2 text-[9px] tracking-wider text-cyan-300/80 font-bold whitespace-nowrap pointer-events-none">
-          AIM · FIRE
-        </span>
-      </div>
-    </div>
-  );
-
-  const actionButtons = (
-    <div className={`flex ${isPortraitTouch ? 'flex-col gap-2.5' : 'flex-row gap-2.5'} items-center justify-center`}>
+  const horizontalActionButtons = (
+    <div className={isPortraitTouch ? 'flex items-center gap-3 w-full max-w-sm mx-auto' : 'flex flex-row items-center gap-3'}>
       <button
         onTouchStart={(e) => {
           e.preventDefault();
@@ -506,7 +597,11 @@ export default function Shooter() {
           tryDash(stateRef.current, inputRef.current);
         }}
         aria-label="Dash"
-        className={`w-[52px] h-[52px] rounded-full border-2 flex flex-col items-center justify-center gap-0.5 font-black text-[9px] tracking-wide backdrop-blur-sm shadow-lg transition-transform active:scale-95 ${
+        className={`${
+          isPortraitTouch
+            ? 'flex-1 h-10 rounded-xl px-4 flex-row gap-2 text-xs'
+            : 'w-14 h-14 rounded-full flex-col gap-0.5 text-[9px]'
+        } border-2 flex items-center justify-center font-black tracking-wide backdrop-blur-sm shadow-lg transition-transform active:scale-95 ${
           hud.dashCd > 0 ? 'border-white/15 bg-zinc-900/75 text-white/40' : 'border-cyan-400/75 bg-cyan-500/20 text-cyan-200'
         }`}
         style={{ touchAction: 'none' }}
@@ -521,14 +616,22 @@ export default function Shooter() {
           detonateBomb(stateRef.current);
         }}
         aria-label="Bomb"
-        className={`relative w-[52px] h-[52px] rounded-full border-2 flex flex-col items-center justify-center gap-0.5 font-black text-[9px] tracking-wide backdrop-blur-sm shadow-lg transition-transform active:scale-95 ${
+        className={`relative ${
+          isPortraitTouch
+            ? 'flex-1 h-10 rounded-xl px-4 flex-row gap-2 text-xs'
+            : 'w-14 h-14 rounded-full flex-col gap-0.5 text-[9px]'
+        } border-2 flex items-center justify-center font-black tracking-wide backdrop-blur-sm shadow-lg transition-transform active:scale-95 ${
           hud.bombs > 0 ? 'border-rose-400/75 bg-rose-500/20 text-rose-200' : 'border-white/15 bg-zinc-900/75 text-white/35'
         }`}
         style={{ touchAction: 'none' }}
       >
         <Bomb size={17} />
         <span className="leading-none">BOMB</span>
-        <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center tabular-nums shadow">
+        <span
+          className={`${
+            isPortraitTouch ? 'ml-0.5 px-1.5 py-0.5 text-[10px]' : 'absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 text-[10px]'
+          } rounded-full bg-rose-500 text-white font-black flex items-center justify-center tabular-nums shadow`}
+        >
           {hud.bombs}
         </span>
       </button>
@@ -548,7 +651,7 @@ export default function Shooter() {
         <span className="flex items-center gap-1 text-amber-400 font-semibold tabular-nums shrink-0">
           <Coins size={14} /> {hud.coins}
         </span>
-        <span className="flex items-center gap-1.5 flex-1 min-w-[68px] max-w-44">
+        <span className="flex items-center gap-1.5 flex-1 min-w-[64px] max-w-44">
           <Heart size={15} className="text-rose-400 shrink-0" fill="currentColor" />
           <span className="relative flex-1 h-3.5 sm:h-3 rounded-full bg-black/60 overflow-hidden border border-white/10">
             <span
@@ -564,6 +667,16 @@ export default function Shooter() {
           </span>
         </span>
         <div className="flex items-center gap-1.5 ml-auto shrink-0">
+          {isTouch && (
+            <button
+              onClick={toggleFullscreen}
+              className="w-9 h-9 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-white/75 hover:text-white flex items-center justify-center transition-colors active:scale-95"
+              aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen horizontal'}
+              title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen horizontal'}
+            >
+              {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+            </button>
+          )}
           <button
             onClick={toggleMute}
             className="w-9 h-9 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-white/75 hover:text-white flex items-center justify-center transition-colors active:scale-95"
@@ -589,7 +702,7 @@ export default function Shooter() {
       </div>
 
       {/* Arena */}
-      <div className="relative flex-1 min-h-0">
+      <div ref={arenaRef} className="relative flex-1 min-h-0">
         <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" style={{ touchAction: 'none' }} />
 
         {/* Floating Boss Bar + Active Buffs / Combo */}
@@ -631,24 +744,113 @@ export default function Shooter() {
             )}
 
             {isTouch && hud.wave === 1 && hud.kills === 0 && !boss && (
-              <div className="px-3 py-1 rounded-full bg-zinc-900/80 border border-white/10 text-[11px] text-white/80 whitespace-nowrap backdrop-blur-sm">
-                Left stick: Move · Right stick: Aim &amp; Shoot
+              <div className="px-3 py-1 rounded-full bg-zinc-900/80 border border-white/10 text-[11px] text-white/80 flex items-center gap-1.5 whitespace-nowrap backdrop-blur-sm">
+                {isPortraitTouch ? (
+                  <>
+                    <RotateCw size={12} className="text-cyan-400" />
+                    <span>Rotate phone horizontally for wide controller view</span>
+                  </>
+                ) : (
+                  <span>Drag left side to Move · Drag right side to Aim &amp; Shoot</span>
+                )}
               </div>
             )}
           </div>
         )}
 
-        {/* Landscape / tablet floating touch controls */}
+        {/* Landscape / horizontal floating twin-stick touch zones */}
         {showTouchControls && !isPortraitTouch && (
           <>
-            <div className="absolute bottom-[max(0.35rem,env(safe-area-inset-bottom))] left-[max(0.35rem,env(safe-area-inset-left))]">
-              {moveStick}
+            <div
+              className="absolute bottom-0 left-0 w-[44%] h-[78%] z-10"
+              onTouchStart={handleTouchStart('move', true)}
+              onTouchMove={handleTouchMove('move')}
+              onTouchEnd={handleTouchEnd('move')}
+              onTouchCancel={handleTouchEnd('move')}
+              style={{ touchAction: 'none' }}
+            >
+              <div
+                ref={moveBaseRef}
+                className={`absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-[max(0.75rem,env(safe-area-inset-left))] transition-opacity ${
+                  stickVis.move.fx !== null ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
+                <StickRing
+                  label="MOVE"
+                  x={stickVis.move.fx === null ? stickVis.move.x : 0}
+                  y={stickVis.move.fx === null ? stickVis.move.y : 0}
+                  active={stickVis.move.on}
+                  variant="move"
+                  sizeClass={stickSize}
+                  nubClass={nubSize}
+                />
+              </div>
             </div>
-            <div className="absolute bottom-[max(0.35rem,env(safe-area-inset-bottom))] right-[max(0.35rem,env(safe-area-inset-right))]">
-              {aimStick}
+
+            {stickVis.move.fx !== null && stickVis.move.fy !== null && (
+              <div
+                className="absolute z-10 pointer-events-none"
+                style={{ left: stickVis.move.fx, top: stickVis.move.fy, transform: 'translate(-50%, -50%)' }}
+              >
+                <StickRing
+                  label="MOVE"
+                  x={stickVis.move.x}
+                  y={stickVis.move.y}
+                  active={stickVis.move.on}
+                  variant="move"
+                  sizeClass={stickSize}
+                  nubClass={nubSize}
+                />
+              </div>
+            )}
+
+            <div
+              className="absolute bottom-0 right-0 w-[44%] h-[78%] z-10"
+              onTouchStart={handleTouchStart('aim', true)}
+              onTouchMove={handleTouchMove('aim')}
+              onTouchEnd={handleTouchEnd('aim')}
+              onTouchCancel={handleTouchEnd('aim')}
+              style={{ touchAction: 'none' }}
+            >
+              <div
+                ref={aimBaseRef}
+                className={`absolute bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-[max(0.75rem,env(safe-area-inset-right))] transition-opacity ${
+                  stickVis.aim.fx !== null ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
+                <StickRing
+                  label="AIM · FIRE"
+                  x={stickVis.aim.fx === null ? stickVis.aim.x : 0}
+                  y={stickVis.aim.fx === null ? stickVis.aim.y : 0}
+                  active={stickVis.aim.on}
+                  firing={stickVis.aim.firing}
+                  variant="aim"
+                  sizeClass={stickSize}
+                  nubClass={nubSize}
+                />
+              </div>
             </div>
-            <div className="absolute bottom-[max(0.85rem,env(safe-area-inset-bottom))] right-[7.75rem] sm:right-[9rem]">
-              {actionButtons}
+
+            {stickVis.aim.fx !== null && stickVis.aim.fy !== null && (
+              <div
+                className="absolute z-10 pointer-events-none"
+                style={{ left: stickVis.aim.fx, top: stickVis.aim.fy, transform: 'translate(-50%, -50%)' }}
+              >
+                <StickRing
+                  label="AIM · FIRE"
+                  x={stickVis.aim.x}
+                  y={stickVis.aim.y}
+                  active={stickVis.aim.on}
+                  firing={stickVis.aim.firing}
+                  variant="aim"
+                  sizeClass={stickSize}
+                  nubClass={nubSize}
+                />
+              </div>
+            )}
+
+            <div className="absolute bottom-[max(0.95rem,env(safe-area-inset-bottom))] right-[8.5rem] sm:right-[9.75rem] z-20">
+              {horizontalActionButtons}
             </div>
           </>
         )}
@@ -678,7 +880,7 @@ export default function Shooter() {
                 <RotateCcw size={16} /> RESTART
               </button>
               <button
-                onClick={() => setPhase('menu')}
+                onClick={quitToMenu}
                 className="mt-3 w-full min-h-[40px] text-white/60 hover:text-white text-sm underline"
               >
                 Quit to menu
@@ -823,7 +1025,7 @@ export default function Shooter() {
                 <RotateCcw size={18} /> PLAY AGAIN
               </button>
               <button
-                onClick={() => setPhase('menu')}
+                onClick={quitToMenu}
                 className="mt-3 w-full min-h-[40px] text-white/60 hover:text-white text-sm underline"
               >
                 Back to menu
@@ -833,12 +1035,51 @@ export default function Shooter() {
         )}
       </div>
 
-      {/* Dedicated portrait touch control deck below arena so thumbs never cover gameplay */}
+      {/* Horizontal portrait controller deck below arena (horizontal action bar + twin sticks) */}
       {showTouchControls && isPortraitTouch && (
-        <div className="shrink-0 w-full bg-zinc-950 border-t border-white/10 pt-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] flex items-center justify-between gap-2">
-          {moveStick}
-          {actionButtons}
-          {aimStick}
+        <div className="shrink-0 w-full bg-zinc-950 border-t border-white/10 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex flex-col gap-2">
+          {horizontalActionButtons}
+          <div className="flex items-center justify-between px-2 pt-2">
+            <div
+              ref={moveBaseRef}
+              className="p-2"
+              onTouchStart={handleTouchStart('move')}
+              onTouchMove={handleTouchMove('move')}
+              onTouchEnd={handleTouchEnd('move')}
+              onTouchCancel={handleTouchEnd('move')}
+              style={{ touchAction: 'none' }}
+            >
+              <StickRing
+                label="MOVE"
+                x={stickVis.move.x}
+                y={stickVis.move.y}
+                active={stickVis.move.on}
+                variant="move"
+                sizeClass={stickSize}
+                nubClass={nubSize}
+              />
+            </div>
+            <div
+              ref={aimBaseRef}
+              className="p-2"
+              onTouchStart={handleTouchStart('aim')}
+              onTouchMove={handleTouchMove('aim')}
+              onTouchEnd={handleTouchEnd('aim')}
+              onTouchCancel={handleTouchEnd('aim')}
+              style={{ touchAction: 'none' }}
+            >
+              <StickRing
+                label="AIM · FIRE"
+                x={stickVis.aim.x}
+                y={stickVis.aim.y}
+                active={stickVis.aim.on}
+                firing={stickVis.aim.firing}
+                variant="aim"
+                sizeClass={stickSize}
+                nubClass={nubSize}
+              />
+            </div>
+          </div>
         </div>
       )}
     </div>
