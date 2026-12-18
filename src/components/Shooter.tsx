@@ -10,8 +10,8 @@ import {
   type GameState,
   type InputState,
 } from '@/shooter/engine';
-import { render } from '@/shooter/render';
-import { ARENA_H, ARENA_W, UPGRADES, bossForWave, isBossWave } from '@/shooter/types';
+import { getCameraTransform, render } from '@/shooter/render';
+import { UPGRADES, bossForWave, isBossWave } from '@/shooter/types';
 import { isMuted, setMuted, unlockAudio } from '@/shooter/sound';
 import { createClient } from '@supabase/supabase-js';
 
@@ -63,6 +63,10 @@ export default function Shooter() {
     return Boolean(coarse || (typeof window !== 'undefined' && 'ontouchstart' in window && navigator.maxTouchPoints > 0 && window.innerWidth <= 1024));
   });
   const isTouchRef = useRef(isTouch);
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 720,
+  }));
 
   useEffect(() => {
     isTouchRef.current = isTouch;
@@ -77,10 +81,16 @@ export default function Shooter() {
       if (e.pointerType === 'touch') setIsTouch(true);
       else if (e.pointerType === 'mouse') setIsTouch(false);
     };
+    const onResize = () => setViewport({ w: window.innerWidth, h: window.innerHeight });
+
     window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
+    window.addEventListener('orientationchange', onResize, { passive: true });
     return () => {
       mq?.removeEventListener('change', onMq);
       window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
     };
   }, []);
 
@@ -325,9 +335,7 @@ export default function Shooter() {
           const canvas = canvasRef.current;
           if (canvas) {
             const rect = canvas.getBoundingClientRect();
-            const scale = Math.min(rect.width / ARENA_W, rect.height / ARENA_H);
-            const ox = (rect.width - ARENA_W * scale) / 2;
-            const oy = (rect.height - ARENA_H * scale) / 2;
+            const { scale, ox, oy } = getCameraTransform(s, rect.width, rect.height);
             const ax = (mouseRef.current.x - rect.left - ox) / scale;
             const ay = (mouseRef.current.y - rect.top - oy) / scale;
             const dx = ax - s.player.pos.x;
@@ -425,6 +433,107 @@ export default function Shooter() {
   };
 
   const boss = isBossWave(hud.wave) && hud.bossHp >= 0 ? bossForWave(hud.wave) : null;
+  const isPortraitTouch = isTouch && viewport.h > viewport.w;
+  const showTouchControls = isTouch && phase === 'running' && !upgradeOffer && !paused;
+
+  const stickSize = isPortraitTouch ? 'w-24 h-24 min-[380px]:w-28 min-[380px]:h-28' : 'w-24 h-24 sm:w-28 sm:h-28';
+  const nubSize = isPortraitTouch ? 'w-11 h-11 min-[380px]:w-12 min-[380px]:h-12' : 'w-11 h-11 sm:w-12 sm:h-12';
+
+  const moveStick = (
+    <div
+      className="p-2"
+      onTouchStart={handleTouchStart('move')}
+      onTouchMove={handleTouchMove('move')}
+      onTouchEnd={handleTouchEnd('move')}
+      onTouchCancel={handleTouchEnd('move')}
+      style={{ touchAction: 'none' }}
+    >
+      <div
+        className={`relative ${stickSize} rounded-full border-2 backdrop-blur-[2px] transition-colors ${
+          stickVis.move.on ? 'border-white/50 bg-white/10' : 'border-white/25 bg-white/5'
+        }`}
+      >
+        <div
+          className={`absolute ${nubSize} rounded-full border transition-colors ${
+            stickVis.move.on ? 'bg-white/45 border-white/70 shadow-lg' : 'bg-white/25 border-white/40'
+          }`}
+          style={{ left: '50%', top: '50%', transform: `translate(-50%,-50%) translate(${stickVis.move.x}px, ${stickVis.move.y}px)` }}
+        />
+        <span className="absolute -top-4 left-1/2 -translate-x-1/2 text-[9px] tracking-wider text-white/55 font-bold pointer-events-none">
+          MOVE
+        </span>
+      </div>
+    </div>
+  );
+
+  const aimStick = (
+    <div
+      className="p-2"
+      onTouchStart={handleTouchStart('aim')}
+      onTouchMove={handleTouchMove('aim')}
+      onTouchEnd={handleTouchEnd('aim')}
+      onTouchCancel={handleTouchEnd('aim')}
+      style={{ touchAction: 'none' }}
+    >
+      <div
+        className={`relative ${stickSize} rounded-full border-2 backdrop-blur-[2px] transition-colors ${
+          stickVis.aim.firing
+            ? 'border-cyan-300/85 bg-cyan-400/20 shadow-[0_0_20px_rgba(34,211,238,0.28)]'
+            : stickVis.aim.on
+              ? 'border-cyan-400/60 bg-cyan-400/15'
+              : 'border-cyan-400/35 bg-cyan-400/10'
+        }`}
+      >
+        <div
+          className={`absolute ${nubSize} rounded-full border transition-colors ${
+            stickVis.aim.firing ? 'bg-cyan-300/65 border-cyan-100 shadow-lg' : 'bg-cyan-400/35 border-cyan-300/55'
+          }`}
+          style={{ left: '50%', top: '50%', transform: `translate(-50%,-50%) translate(${stickVis.aim.x}px, ${stickVis.aim.y}px)` }}
+        />
+        <span className="absolute -top-4 left-1/2 -translate-x-1/2 text-[9px] tracking-wider text-cyan-300/80 font-bold whitespace-nowrap pointer-events-none">
+          AIM · FIRE
+        </span>
+      </div>
+    </div>
+  );
+
+  const actionButtons = (
+    <div className={`flex ${isPortraitTouch ? 'flex-col gap-2.5' : 'flex-row gap-2.5'} items-center justify-center`}>
+      <button
+        onTouchStart={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          tryDash(stateRef.current, inputRef.current);
+        }}
+        aria-label="Dash"
+        className={`w-[52px] h-[52px] rounded-full border-2 flex flex-col items-center justify-center gap-0.5 font-black text-[9px] tracking-wide backdrop-blur-sm shadow-lg transition-transform active:scale-95 ${
+          hud.dashCd > 0 ? 'border-white/15 bg-zinc-900/75 text-white/40' : 'border-cyan-400/75 bg-cyan-500/20 text-cyan-200'
+        }`}
+        style={{ touchAction: 'none' }}
+      >
+        <Wind size={17} />
+        <span className="tabular-nums leading-none">{hud.dashCd > 0 ? `${hud.dashCd.toFixed(1)}s` : 'DASH'}</span>
+      </button>
+      <button
+        onTouchStart={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          detonateBomb(stateRef.current);
+        }}
+        aria-label="Bomb"
+        className={`relative w-[52px] h-[52px] rounded-full border-2 flex flex-col items-center justify-center gap-0.5 font-black text-[9px] tracking-wide backdrop-blur-sm shadow-lg transition-transform active:scale-95 ${
+          hud.bombs > 0 ? 'border-rose-400/75 bg-rose-500/20 text-rose-200' : 'border-white/15 bg-zinc-900/75 text-white/35'
+        }`}
+        style={{ touchAction: 'none' }}
+      >
+        <Bomb size={17} />
+        <span className="leading-none">BOMB</span>
+        <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center tabular-nums shadow">
+          {hud.bombs}
+        </span>
+      </button>
+    </div>
+  );
 
   return (
     <div className="h-[100dvh] w-full bg-zinc-950 text-white flex flex-col overflow-hidden select-none">
@@ -439,7 +548,7 @@ export default function Shooter() {
         <span className="flex items-center gap-1 text-amber-400 font-semibold tabular-nums shrink-0">
           <Coins size={14} /> {hud.coins}
         </span>
-        <span className="flex items-center gap-1.5 flex-1 min-w-[70px] max-w-44">
+        <span className="flex items-center gap-1.5 flex-1 min-w-[68px] max-w-44">
           <Heart size={15} className="text-rose-400 shrink-0" fill="currentColor" />
           <span className="relative flex-1 h-3.5 sm:h-3 rounded-full bg-black/60 overflow-hidden border border-white/10">
             <span
@@ -454,21 +563,6 @@ export default function Shooter() {
             {hud.hp}/{hud.maxHp}
           </span>
         </span>
-        {hud.combo >= 3 && (
-          <span className="px-1.5 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/30 text-amber-300 font-black text-[11px] sm:text-xs tabular-nums animate-pulse shrink-0">
-            x{Math.min(3, 1 + (hud.combo - 1) * 0.1).toFixed(1)}
-          </span>
-        )}
-        {hud.rapid > 0 && (
-          <span className="px-1.5 py-0.5 rounded-md bg-amber-400/15 border border-amber-400/30 text-amber-300 text-[11px] font-bold tabular-nums shrink-0">
-            RF {hud.rapid.toFixed(0)}s
-          </span>
-        )}
-        {hud.shield > 0 && (
-          <span className="px-1.5 py-0.5 rounded-md bg-sky-400/15 border border-sky-400/30 text-sky-300 text-[11px] font-bold shrink-0">
-            SHLD
-          </span>
-        )}
         <div className="flex items-center gap-1.5 ml-auto shrink-0">
           <button
             onClick={toggleMute}
@@ -494,125 +588,67 @@ export default function Shooter() {
         </div>
       </div>
 
-      {/* Boss health bar */}
-      {boss && phase === 'running' && (
-        <div className="px-3 sm:px-4 py-1.5 bg-zinc-900/85 border-b border-rose-500/30 shrink-0">
-          <div className="flex items-center justify-between text-[11px] font-bold text-rose-400 mb-1">
-            <span className="truncate pr-2">{boss.name}</span>
-            <span className="tabular-nums shrink-0">{Math.max(0, Math.ceil(hud.bossHp))} / {hud.bossMax}</span>
-          </div>
-          <div className="h-2.5 rounded-full bg-black/60 overflow-hidden border border-rose-500/30">
-            <div
-              className="h-full bg-gradient-to-r from-rose-600 via-rose-500 to-amber-400 transition-all duration-150"
-              style={{ width: `${Math.max(0, (hud.bossHp / hud.bossMax) * 100)}%` }}
-            />
-          </div>
-        </div>
-      )}
-
       {/* Arena */}
       <div className="relative flex-1 min-h-0">
         <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" style={{ touchAction: 'none' }} />
 
-        {/* quick mobile onboarding hint on first wave */}
-        {isTouch && phase === 'running' && !paused && !upgradeOffer && hud.wave === 1 && hud.kills === 0 && (
-          <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-10 px-3 py-1 rounded-full bg-zinc-900/80 border border-white/10 text-[11px] text-white/75 whitespace-nowrap pointer-events-none backdrop-blur-sm">
-            Left stick: Move · Right stick: Aim &amp; Shoot
+        {/* Floating Boss Bar + Active Buffs / Combo */}
+        {phase === 'running' && !paused && !upgradeOffer && (
+          <div className="absolute top-2 inset-x-2.5 sm:inset-x-4 z-10 flex flex-col items-center gap-1.5 pointer-events-none">
+            {boss && (
+              <div className="w-full max-w-md rounded-xl bg-zinc-950/75 backdrop-blur-sm border border-rose-500/35 px-3 py-1.5 shadow-lg">
+                <div className="flex items-center justify-between text-[11px] font-bold text-rose-400 mb-1">
+                  <span className="truncate pr-2">{boss.name}</span>
+                  <span className="tabular-nums shrink-0">{Math.max(0, Math.ceil(hud.bossHp))} / {hud.bossMax}</span>
+                </div>
+                <div className="h-2 rounded-full bg-black/70 overflow-hidden border border-rose-500/30">
+                  <div
+                    className="h-full bg-gradient-to-r from-rose-600 via-rose-500 to-amber-400 transition-all duration-150"
+                    style={{ width: `${Math.max(0, (hud.bossHp / hud.bossMax) * 100)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {(hud.combo >= 3 || hud.rapid > 0 || hud.shield > 0) && (
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {hud.combo >= 3 && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 font-black text-[11px] tabular-nums animate-pulse backdrop-blur-sm">
+                    COMBO x{Math.min(3, 1 + (hud.combo - 1) * 0.1).toFixed(1)}
+                  </span>
+                )}
+                {hud.rapid > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-[11px] font-bold tabular-nums backdrop-blur-sm">
+                    RAPID {hud.rapid.toFixed(0)}s
+                  </span>
+                )}
+                {hud.shield > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-sky-300 text-[11px] font-bold backdrop-blur-sm">
+                    SHIELD
+                  </span>
+                )}
+              </div>
+            )}
+
+            {isTouch && hud.wave === 1 && hud.kills === 0 && !boss && (
+              <div className="px-3 py-1 rounded-full bg-zinc-900/80 border border-white/10 text-[11px] text-white/80 whitespace-nowrap backdrop-blur-sm">
+                Left stick: Move · Right stick: Aim &amp; Shoot
+              </div>
+            )}
           </div>
         )}
 
-        {/* touch controls */}
-        {isTouch && phase === 'running' && !upgradeOffer && !paused && (
+        {/* Landscape / tablet floating touch controls */}
+        {showTouchControls && !isPortraitTouch && (
           <>
-            <div
-              className="absolute bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-[max(0.5rem,env(safe-area-inset-left))] p-2.5"
-              onTouchStart={handleTouchStart('move')}
-              onTouchMove={handleTouchMove('move')}
-              onTouchEnd={handleTouchEnd('move')}
-              onTouchCancel={handleTouchEnd('move')}
-              style={{ touchAction: 'none' }}
-            >
-              <div
-                className={`relative w-28 h-28 sm:w-32 sm:h-32 rounded-full border-2 backdrop-blur-[2px] transition-colors ${
-                  stickVis.move.on ? 'border-white/45 bg-white/10' : 'border-white/20 bg-white/5'
-                }`}
-              >
-                <div
-                  className={`absolute w-12 h-12 sm:w-14 sm:h-14 rounded-full border transition-colors ${
-                    stickVis.move.on ? 'bg-white/40 border-white/60 shadow-lg' : 'bg-white/25 border-white/35'
-                  }`}
-                  style={{ left: '50%', top: '50%', transform: `translate(-50%,-50%) translate(${stickVis.move.x}px, ${stickVis.move.y}px)` }}
-                />
-                <span className="absolute -top-5 left-1/2 -translate-x-1/2 text-[10px] tracking-wider text-white/50 font-bold pointer-events-none">
-                  MOVE
-                </span>
-              </div>
+            <div className="absolute bottom-[max(0.35rem,env(safe-area-inset-bottom))] left-[max(0.35rem,env(safe-area-inset-left))]">
+              {moveStick}
             </div>
-
-            <div
-              className="absolute bottom-[max(0.5rem,env(safe-area-inset-bottom))] right-[max(0.5rem,env(safe-area-inset-right))] p-2.5"
-              onTouchStart={handleTouchStart('aim')}
-              onTouchMove={handleTouchMove('aim')}
-              onTouchEnd={handleTouchEnd('aim')}
-              onTouchCancel={handleTouchEnd('aim')}
-              style={{ touchAction: 'none' }}
-            >
-              <div
-                className={`relative w-28 h-28 sm:w-32 sm:h-32 rounded-full border-2 backdrop-blur-[2px] transition-colors ${
-                  stickVis.aim.firing
-                    ? 'border-cyan-300/80 bg-cyan-400/20 shadow-[0_0_20px_rgba(34,211,238,0.25)]'
-                    : stickVis.aim.on
-                      ? 'border-cyan-400/60 bg-cyan-400/15'
-                      : 'border-cyan-400/35 bg-cyan-400/10'
-                }`}
-              >
-                <div
-                  className={`absolute w-12 h-12 sm:w-14 sm:h-14 rounded-full border transition-colors ${
-                    stickVis.aim.firing ? 'bg-cyan-300/60 border-cyan-200 shadow-lg' : 'bg-cyan-400/35 border-cyan-300/50'
-                  }`}
-                  style={{ left: '50%', top: '50%', transform: `translate(-50%,-50%) translate(${stickVis.aim.x}px, ${stickVis.aim.y}px)` }}
-                />
-                <span className="absolute -top-5 left-1/2 -translate-x-1/2 text-[10px] tracking-wider text-cyan-300/75 font-bold whitespace-nowrap pointer-events-none">
-                  AIM · FIRE
-                </span>
-              </div>
+            <div className="absolute bottom-[max(0.35rem,env(safe-area-inset-bottom))] right-[max(0.35rem,env(safe-area-inset-right))]">
+              {aimStick}
             </div>
-
-            {/* dash + bomb buttons */}
-            <div className="touch-actions-cluster absolute flex gap-2.5 pb-[env(safe-area-inset-bottom)] pr-[env(safe-area-inset-right)]">
-              <button
-                onTouchStart={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  tryDash(stateRef.current, inputRef.current);
-                }}
-                aria-label="Dash"
-                className={`w-[54px] h-[54px] rounded-full border-2 flex flex-col items-center justify-center gap-0.5 font-black text-[9px] tracking-wide backdrop-blur-sm shadow-lg transition-transform active:scale-95 ${
-                  hud.dashCd > 0 ? 'border-white/15 bg-zinc-900/70 text-white/40' : 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
-                }`}
-                style={{ touchAction: 'none' }}
-              >
-                <Wind size={18} />
-                <span className="tabular-nums leading-none">{hud.dashCd > 0 ? `${hud.dashCd.toFixed(1)}s` : 'DASH'}</span>
-              </button>
-              <button
-                onTouchStart={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  detonateBomb(stateRef.current);
-                }}
-                aria-label="Bomb"
-                className={`relative w-[54px] h-[54px] rounded-full border-2 flex flex-col items-center justify-center gap-0.5 font-black text-[9px] tracking-wide backdrop-blur-sm shadow-lg transition-transform active:scale-95 ${
-                  hud.bombs > 0 ? 'border-rose-400/70 bg-rose-500/20 text-rose-200' : 'border-white/15 bg-zinc-900/70 text-white/35'
-                }`}
-                style={{ touchAction: 'none' }}
-              >
-                <Bomb size={18} />
-                <span className="leading-none">BOMB</span>
-                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center tabular-nums shadow">
-                  {hud.bombs}
-                </span>
-              </button>
+            <div className="absolute bottom-[max(0.85rem,env(safe-area-inset-bottom))] right-[7.75rem] sm:right-[9rem]">
+              {actionButtons}
             </div>
           </>
         )}
@@ -682,71 +718,78 @@ export default function Shooter() {
 
         {/* menu */}
         {phase === 'menu' && (
-          <div className="absolute inset-0 z-30 flex flex-col items-center overflow-y-auto bg-zinc-950/85 backdrop-blur-sm px-4 py-4 sm:py-6">
-            <div className="my-auto w-full max-w-md rounded-2xl border border-white/10 bg-zinc-900/85 p-5 sm:p-6 shadow-2xl text-center">
-              <h1 className="font-black text-4xl sm:text-5xl tracking-tight">
-                <span className="text-cyan-400 drop-shadow-[0_0_12px_rgba(34,211,238,0.7)]">NEON</span>{' '}
-                <span className="text-rose-500 drop-shadow-[0_0_12px_rgba(244,63,94,0.7)]">STRIKE</span>
-              </h1>
-              <p className="text-white/65 text-xs sm:text-sm mt-2 leading-relaxed">
-                Survive endless waves. Grab power-ups. Defeat bosses every 5th wave.
-                <br />
-                <span className="text-white/45 text-[11px] sm:text-xs">Chain kills fast for combo multipliers up to ×3.</span>
-              </p>
+          <div className="absolute inset-0 z-30 flex flex-col items-center overflow-y-auto bg-zinc-950/85 backdrop-blur-sm px-3.5 py-4 sm:py-6">
+            <div className="my-auto w-full max-w-md [@media(max-height:500px)]:max-w-2xl rounded-2xl border border-white/10 bg-zinc-900/85 p-4 sm:p-6 shadow-2xl text-center">
+              <div className="[@media(max-height:500px)]:grid [@media(max-height:500px)]:grid-cols-2 [@media(max-height:500px)]:gap-5 [@media(max-height:500px)]:items-center">
+                <div>
+                  <h1 className="font-black text-4xl sm:text-5xl tracking-tight">
+                    <span className="text-cyan-400 drop-shadow-[0_0_12px_rgba(34,211,238,0.7)]">NEON</span>{' '}
+                    <span className="text-rose-500 drop-shadow-[0_0_12px_rgba(244,63,94,0.7)]">STRIKE</span>
+                  </h1>
+                  <p className="text-white/65 text-xs sm:text-sm mt-2 leading-relaxed">
+                    Survive endless waves. Grab power-ups. Defeat bosses every 5th wave.
+                    <br />
+                    <span className="text-white/45 text-[11px] sm:text-xs">Chain kills fast for combo multipliers up to ×3.</span>
+                  </p>
 
-              <div className="mt-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5">
-                <div className="flex items-center gap-2 rounded-xl bg-white/5 border border-white/15 px-3 py-2 focus-within:border-cyan-400">
-                  <User size={16} className="text-white/40 shrink-0" />
-                  <input
-                    value={name}
-                    onChange={(e) => saveName(e.target.value)}
-                    maxLength={20}
-                    placeholder="Your name"
-                    className="bg-transparent text-sm text-white w-full sm:w-36 outline-none text-center sm:text-left"
-                  />
-                </div>
-                <button
-                  onClick={start}
-                  className="min-h-[46px] rounded-xl bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-black text-base sm:text-lg px-8 py-2.5 inline-flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(34,211,238,0.3)] transition-all active:scale-[0.98]"
-                >
-                  <Play size={19} fill="currentColor" /> PLAY
-                </button>
-              </div>
-
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-white/65">
-                {isTouch ? (
-                  <>
-                    <span className="px-2 py-1 rounded-md bg-white/5 border border-white/10">Left Stick: Move</span>
-                    <span className="px-2 py-1 rounded-md bg-white/5 border border-white/10">Right Stick: Aim &amp; Fire</span>
-                    <span className="px-2 py-1 rounded-md bg-white/5 border border-white/10">Dash &amp; Bomb Buttons</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="px-2 py-1 rounded-md bg-white/5 border border-white/10">WASD: Move</span>
-                    <span className="px-2 py-1 rounded-md bg-white/5 border border-white/10">Mouse: Aim &amp; Fire</span>
-                    <span className="px-2 py-1 rounded-md bg-white/5 border border-white/10">Space: Dash</span>
-                    <span className="px-2 py-1 rounded-md bg-white/5 border border-white/10">Q: Bomb</span>
-                  </>
-                )}
-              </div>
-
-              <div className="mt-5 text-left rounded-xl bg-black/30 border border-white/5 p-3">
-                <h3 className="flex items-center justify-between font-bold text-amber-400 text-xs sm:text-sm">
-                  <span className="flex items-center gap-1.5">
-                    <Trophy size={15} /> Top players
-                  </span>
-                  {cloudOk === false && <span className="text-white/40 font-normal text-[11px]">offline</span>}
-                </h3>
-                <div className="mt-2 space-y-1 max-h-40 sm:max-h-52 overflow-y-auto pr-0.5">
-                  {leaders.length === 0 && <p className="text-xs text-white/40">No scores yet — be the first!</p>}
-                  {leaders.map((l, i) => (
-                    <div key={l.id} className="flex items-center gap-2 text-xs sm:text-sm bg-white/5 rounded-lg px-2.5 py-1.5">
-                      <span className="w-6 text-white/40 font-bold tabular-nums">#{i + 1}</span>
-                      <span className="flex-1 truncate">{l.player_name}</span>
-                      <span className="text-white/50 text-xs">W{l.best_wave}</span>
-                      <span className="font-bold text-cyan-400 tabular-nums">{l.best_score}</span>
+                  <div className="mt-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5">
+                    <div className="flex items-center gap-2 rounded-xl bg-white/5 border border-white/15 px-3 py-2 focus-within:border-cyan-400">
+                      <User size={16} className="text-white/40 shrink-0" />
+                      <input
+                        value={name}
+                        onChange={(e) => saveName(e.target.value)}
+                        maxLength={20}
+                        placeholder="Your name"
+                        className="bg-transparent text-sm text-white w-full sm:w-32 outline-none text-center sm:text-left"
+                      />
                     </div>
-                  ))}
+                    <button
+                      onClick={start}
+                      className="min-h-[46px] rounded-xl bg-cyan-500 hover:bg-cyan-400 text-zinc-950 font-black text-base sm:text-lg px-8 py-2.5 inline-flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(34,211,238,0.3)] transition-all active:scale-[0.98]"
+                    >
+                      <Play size={19} fill="currentColor" /> PLAY
+                    </button>
+                  </div>
+
+                  <div className="mt-3.5 flex flex-wrap items-center justify-center gap-1.5 text-[11px] text-white/65">
+                    {isTouch ? (
+                      <>
+                        <span className="px-2 py-1 rounded-md bg-white/5 border border-white/10">Left Stick: Move</span>
+                        <span className="px-2 py-1 rounded-md bg-white/5 border border-white/10">Right Stick: Aim &amp; Fire</span>
+                        <span className="px-2 py-1 rounded-md bg-white/5 border border-white/10">Dash &amp; Bomb Buttons</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="px-2 py-1 rounded-md bg-white/5 border border-white/10">WASD: Move</span>
+                        <span className="px-2 py-1 rounded-md bg-white/5 border border-white/10">Mouse: Aim &amp; Fire</span>
+                        <span className="px-2 py-1 rounded-md bg-white/5 border border-white/10">Space: Dash</span>
+                        <span className="px-2 py-1 rounded-md bg-white/5 border border-white/10">Q: Bomb</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-4 [@media(max-height:500px)]:mt-0 text-left rounded-xl bg-black/30 border border-white/5 p-3">
+                  <h3 className="flex items-center justify-between font-bold text-amber-400 text-xs sm:text-sm">
+                    <span className="flex items-center gap-1.5">
+                      <Trophy size={15} /> Top players
+                    </span>
+                    <span className="flex items-center gap-2 font-normal text-[11px]">
+                      {best > 0 && <span className="text-cyan-300 font-semibold tabular-nums">Best: {best}</span>}
+                      {cloudOk === false && <span className="text-white/40">offline</span>}
+                    </span>
+                  </h3>
+                  <div className="mt-2 space-y-1 max-h-36 sm:max-h-52 overflow-y-auto pr-0.5">
+                    {leaders.length === 0 && <p className="text-xs text-white/40">No scores yet — be the first!</p>}
+                    {leaders.map((l, i) => (
+                      <div key={l.id} className="flex items-center gap-2 text-xs sm:text-sm bg-white/5 rounded-lg px-2.5 py-1.5">
+                        <span className="w-6 text-white/40 font-bold tabular-nums">#{i + 1}</span>
+                        <span className="flex-1 truncate">{l.player_name}</span>
+                        <span className="text-white/50 text-xs">W{l.best_wave}</span>
+                        <span className="font-bold text-cyan-400 tabular-nums">{l.best_score}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
@@ -789,6 +832,15 @@ export default function Shooter() {
           </div>
         )}
       </div>
+
+      {/* Dedicated portrait touch control deck below arena so thumbs never cover gameplay */}
+      {showTouchControls && isPortraitTouch && (
+        <div className="shrink-0 w-full bg-zinc-950 border-t border-white/10 pt-3.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] flex items-center justify-between gap-2">
+          {moveStick}
+          {actionButtons}
+          {aimStick}
+        </div>
+      )}
     </div>
   );
 }

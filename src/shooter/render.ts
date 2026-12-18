@@ -112,10 +112,36 @@ function drawEnemy(ctx: CanvasRenderingContext2D, e: Enemy, time: number) {
   ctx.restore();
 }
 
+export function getCameraTransform(s: GameState, canvasW: number, canvasH: number) {
+  if (canvasW <= 0 || canvasH <= 0) return { scale: 1, ox: 0, oy: 0 };
+  const isCompact = canvasW < 900 || canvasH < 500;
+  let scale: number;
+  if (!isCompact) {
+    scale = Math.min(canvasW / ARENA_W, canvasH / ARENA_H);
+  } else if (canvasH > canvasW) {
+    scale = Math.min(1.05, Math.max(canvasW / 600, canvasH / ARENA_H));
+  } else {
+    scale = Math.min(1.05, Math.max(canvasW / 860, canvasH / 520));
+  }
+
+  const worldW = ARENA_W * scale;
+  const worldH = ARENA_H * scale;
+
+  const ox =
+    worldW <= canvasW
+      ? (canvasW - worldW) / 2
+      : Math.min(0, Math.max(canvasW - worldW, canvasW / 2 - s.player.pos.x * scale));
+  const oy =
+    worldH <= canvasH
+      ? (canvasH - worldH) / 2
+      : Math.min(0, Math.max(canvasH - worldH, canvasH / 2 - s.player.pos.y * scale));
+
+  return { scale, ox, oy };
+}
+
 export function render(ctx: CanvasRenderingContext2D, s: GameState, canvasW: number, canvasH: number) {
-  const scale = Math.min(canvasW / ARENA_W, canvasH / ARENA_H);
-  const ox = (canvasW - ARENA_W * scale) / 2;
-  const oy = (canvasH - ARENA_H * scale) / 2;
+  if (canvasW <= 0 || canvasH <= 0) return;
+  const { scale, ox, oy } = getCameraTransform(s, canvasW, canvasH);
   const sx = (Math.random() - 0.5) * s.shake;
   const sy = (Math.random() - 0.5) * s.shake;
 
@@ -322,6 +348,42 @@ export function render(ctx: CanvasRenderingContext2D, s: GameState, canvasW: num
   }
 
   ctx.restore();
+
+  // off-screen enemy / boss indicators when camera is zoomed on compact screens
+  const viewLeft = -ox / scale;
+  const viewRight = (canvasW - ox) / scale;
+  const viewTop = -oy / scale;
+  const viewBottom = (canvasH - oy) / scale;
+  for (const e of s.enemies) {
+    if (
+      e.pos.x >= viewLeft - 10 &&
+      e.pos.x <= viewRight + 10 &&
+      e.pos.y >= viewTop - 10 &&
+      e.pos.y <= viewBottom + 10
+    ) {
+      continue;
+    }
+    const ex = ox + e.pos.x * scale;
+    const ey = oy + e.pos.y * scale;
+    const pad = 12;
+    const ix = Math.max(pad, Math.min(canvasW - pad, ex));
+    const iy = Math.max(pad, Math.min(canvasH - pad, ey));
+    const ang = Math.atan2(ey - iy, ex - ix);
+    ctx.save();
+    ctx.translate(ix, iy);
+    ctx.rotate(ang);
+    ctx.fillStyle = e.color;
+    ctx.globalAlpha = e.kind === 'boss' ? 0.95 : 0.72;
+    const sz = e.kind === 'boss' ? 9 : 5.5;
+    ctx.beginPath();
+    ctx.moveTo(sz, 0);
+    ctx.lineTo(-sz * 0.7, -sz * 0.65);
+    ctx.lineTo(-sz * 0.7, sz * 0.65);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
 
   // full-screen white flash (bomb / boss death)
   if (s.flashWhite > 0) {

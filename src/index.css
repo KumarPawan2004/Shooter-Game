@@ -30,17 +30,3 @@ body,
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
 }
-
-.touch-actions-cluster {
-  bottom: 8.5rem;
-  right: 0.75rem;
-  flex-direction: row;
-}
-
-@media (max-height: 540px) and (orientation: landscape) {
-  .touch-actions-cluster {
-    bottom: 0.75rem;
-    right: 9rem;
-    flex-direction: row;
-  }
-}
