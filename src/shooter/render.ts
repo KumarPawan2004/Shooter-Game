@@ -334,7 +334,8 @@ export function render(ctx: CanvasRenderingContext2D, s: GameState, canvasW: num
     const alpha = 0.6 + Math.sin(s.time * 12) * 0.4;
     ctx.globalAlpha = Math.min(1, alpha);
     ctx.fillStyle = '#f43f5e';
-    ctx.font = 'bold 42px sans-serif';
+    const fontSize = Math.max(20, Math.min(42, Math.floor(canvasW * 0.065)));
+    ctx.font = `bold ${fontSize}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText('⚠ BOSS INCOMING ⚠', canvasW / 2, canvasH * 0.3);
     ctx.globalAlpha = 1;
